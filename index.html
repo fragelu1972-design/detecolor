@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Detector de Colores Pro de Alta Precisión</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            background-color: #f0f2f5;
+            margin: 0;
+            padding: 20px;
+        }
+
+        h1 { color: #333; margin-bottom: 5px; font-size: 24px; }
+        p { color: #666; margin-bottom: 20px; text-align: center; font-size: 14px; }
+
+        .camera-container {
+            position: relative;
+            width: 100%;
+            max-width: 450px;
+            border-radius: 20px;
+            overflow: hidden;
+            box-shadow: 0 12px 28px rgba(0,0,0,0.25);
+        }
+
+        video { width: 100%; display: block; }
+
+        /* Mira de alta precisión */
+        .reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            width: 16px;
+            height: 16px;
+            border: 3px solid #00ff00;
+            border-radius: 50%;
+            box-shadow: 0 0 0 4px rgba(0,0,0,0.5);
+            pointer-events: none;
+            z-index: 10;
+        }
+
+        .overlay-start {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: #f0f2f5;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            padding: 20px;
+            box-sizing: border-box;
+            text-align: center;
+        }
+
+        .btn-start {
+            background-color: #007bff;
+            color: white;
+            border: none;
+            padding: 18px 45px;
+            font-size: 20px;
+            font-weight: bold;
+            border-radius: 50px;
+            cursor: pointer;
+            box-shadow: 0 5px 15px rgba(0,123,255,0.4);
+            transition: 0.2s;
+        }
+
+        .btn-start:active { transform: scale(0.95); }
+
+        .result-box {
+            margin-top: 25px;
+            display: flex;
+            align-items: center;
+            gap: 20px;
+            background: white;
+            padding: 20px;
+            border-radius: 15px;
+            box-shadow: 0 4px 15px rgba(0,0,0,0.06);
+            width: 100%;
+            max-width: 410px;
+            box-sizing: border-box;
+        }
+
+        .color-preview {
+            width: 50px;
+            height: 50px;
+            border-radius: 12px;
+            border: 2px solid #eaeaea;
+            box-shadow: inset 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .text-info {
+            display: flex;
+            flex-direction: column;
+        }
+
+        #color-name { font-size: 24px; font-weight: 700; color: #111; }
+        #color-rgb { font-size: 12px; color: #888; font-family: monospace; margin-top: 2px; }
+        canvas { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="start-screen" class="overlay-start">
+        <h2>Detector de Colores Profesional</h2>
+        <p>Calibrado con un algoritmo de percepción visual humana (CIE L*a*b*).</p>
+        <button class="btn-start" id="btn-start">INICIAR ASISTENTE 🔊</button>
+    </div>
+
+    <h1>Detector de Precisión</h1>
+    <p>Apunta con la mira verde al tono exacto que quieras escanear</p>
+
+    <div class="camera-container">
+        <video id="video" autoplay playsinline></video>
+        <div class="reticle"></div>
+    </div>
+
+    <div class="result-box">
+        <div id="color-preview" class="color-preview"></div>
+        <div class="text-info">
+            <span id="color-name">Analizando...</span>
+            <span id="color-rgb">RGB: --, --, --</span>
+        </div>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const colorPreview = document.getElementById('color-preview');
+        const colorNameText = document.getElementById('color-name');
+        const colorRgbText = document.getElementById('color-rgb');
+        const startScreen = document.getElementById('start-screen');
+        const btnStart = document.getElementById('btn-start');
+
+        let lastSpokenColor = ""; 
+        let audioUnlocked = false;
+
+        // Base de datos expandida a 32 tonos específicos para evitar saltos bruscos
+        const colorDatabase = [
+            { name: "Blanco", r: 255, g: 255, b: 255 },
+            { name: "Blanco roto o crema", r: 245, g: 245, b: 220 },
+            { name: "Gris claro", r: 211, g: 211, b: 211 },
+            { name: "Gris", r: 128, g: 128, b: 128 },
+            { name: "Gris oscuro", r: 64, g: 64, b: 64 },
+            { name: "Negro", r: 20, g: 20, b: 20 },
+            
+            { name: "Rojo", r: 255, g: 0, b: 40 },
+            { name: "Rojo oscuro o granate", r: 128, g: 0, b: 20 },
+            { name: "Rosa", r: 255, g: 140, b: 180 },
+            { name: "Rosa claro", r: 255, g: 200, b: 220 },
+            { name: "Fucsia", r: 255, g: 0, b: 255 },
+            
+            { name: "Naranja", r: 255, g: 120, b: 0 },
+            { name: "Marrón", r: 110, g: 60, b: 30 },
+            { name: "Marrón claro o beige", r: 190, g: 150, b: 110 },
+            { name: "Amarillo", r: 240, g: 220, b: 0 },
+            { name: "Amarillo mostaza", r: 200, g: 160, b: 20 },
+            
+            { name: "Verde oscuro", r: 0, g: 90, b: 30 },
+            { name: "Verde", r: 0, g: 180, b: 60 },
+            { name: "Verde claro", r: 100, g: 240, b: 100 },
+            { name: "Verde oliva", r: 107, g: 142, b: 35 },
+            { name: "Turquesa o cian", r: 0, g: 200, b: 200 },
+            
+            { name: "Celeste", r: 135, g: 206, b: 250 },
+            { name: "Azul", r: 0, g: 80, b: 230 },
+            { name: "Azul oscuro o marino", r: 10, g: 30, b: 90 },
+            
+            { name: "Lila o violeta", r: 180, g: 140, b: 240 },
+            { name: "Morado", r: 100, g: 0, b: 140 }
+        ];
+
+        // --- FUNCIONES MATEMÁTICAS DE CONVERSIÓN (RGB -> XYZ -> LAB) ---
+        function rgbToLab(r, g, b) {
+            // 1. Normalizar RGB
+            let _r = r / 255, _g = g / 255, _b = b / 255;
+
+            _r = (_r > 0.04045) ? Math.pow((_r + 0.055) / 1.055, 2.4) : _r / 12.92;
+            _g = (_g > 0.04045) ? Math.pow((_g + 0.055) / 1.055, 2.4) : _g / 12.92;
+            _b = (_b > 0.04045) ? Math.pow((_b + 0.055) / 1.055, 2.4) : _b / 12.92;
+
+            _r *= 100; _g *= 100; _b *= 100;
+
+            // 2. Convertir a espacio XYZ (Matriz estándar D65)
+            let x = _r * 0.4124 + _g * 0.3576 + _b * 0.1805;
+            let y = _r * 0.2126 + _g * 0.7152 + _b * 0.0722;
+            let z = _r * 0.0193 + _g * 0.1192 + _b * 0.9505;
+
+            // 3. Convertir XYZ a LAB
+            x /= 95.047; y /= 100.000; z /= 108.883;
+
+            x = (x > 0.008856) ? Math.pow(x, 1/3) : (7.787 * x) + (16 / 116);
+            y = (y > 0.008856) ? Math.pow(y, 1/3) : (7.787 * y) + (16 / 116);
+            z = (z > 0.008856) ? Math.pow(z, 1/3) : (7.787 * z) + (16 / 116);
+
+            let L = (116 * y) - 16;
+            let a = 500 * (x - y);
+            let bCoord = 200 * (y - z);
+
+            return { L, a, b: bCoord };
+        }
+
+        // Pre-calcular los valores LAB de nuestra base de datos para ahorrar procesador
+        colorDatabase.forEach(color => {
+            color.lab = rgbToLab(color.r, color.g, color.b);
+        });
+
+        // --- CONTROLADORES DE EVENTOS ---
+        btnStart.addEventListener('click', () => {
+            audioUnlocked = true;
+            startScreen.style.display = 'none';
+            speak("Lector activado");
+            initCamera();
+        });
+
+        function initCamera() {
+            navigator.mediaDevices.getUserMedia({ 
+                video: { 
+                    facingMode: "environment",
+                    width: { ideal: 640 },
+                    height: { ideal: 480 }
+                } 
+            })
+            .then(stream => {
+                video.srcObject = stream;
+                video.onloadedmetadata = () => {
+                    setInterval(autoScanColor, 2000); // Análisis preciso cada 2 segundos
+                };
+            })
+            .catch(err => {
+                console.error(err);
+                colorNameText.innerText = "Error de cámara";
+            });
+        }
+
+        function speak(text) {
+            if ('speechSynthesis' in window && audioUnlocked) {
+                window.speechSynthesis.cancel(); 
+                const utterance = new SpeechSynthesisUtterance(text);
+                utterance.lang = 'es-ES';
+                utterance.rate = 1.1; // Un toque más rápido para fluidez
+                window.speechSynthesis.speak(utterance);
+            }
+        }
+
+        function autoScanColor() {
+            if (video.videoWidth === 0 || video.videoHeight === 0) return;
+
+            const context = canvas.getContext('2d');
+            canvas.width = video.videoWidth;
+            canvas.height = video.videoHeight;
+            context.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+            const centerX = Math.floor(canvas.width / 2);
+            const centerY = Math.floor(canvas.height / 2);
+            
+            // Para reducir el "ruido digital" de la cámara, tomamos un promedio de un área de 3x3 píxeles en lugar de uno solo
+            const area = context.getImageData(centerX - 1, centerY - 1, 3, 3).data;
+            let r = 0, g = 0, b = 0;
+            
+            for(let i = 0; i < area.length; i += 4) {
+                r += area[i]; g += area[i+1]; b += area[i+2];
+            }
+            r = Math.floor(r / 9); g = Math.floor(g / 9); b = Math.floor(b / 9);
+
+            // Convertir la lectura actual a LAB
+            const currentLab = rgbToLab(r, g, b);
+
+            let minDistance = Infinity;
+            let closestColor = "Desconocido";
+
+            // Buscar la menor distancia Delta E básica en el espacio LAB
+            colorDatabase.forEach(color => {
+                let distance = Math.sqrt(
+                    Math.pow(currentLab.L - color.lab.L, 2) +
+                    Math.pow(currentLab.a - color.lab.a, 2) +
+                    Math.pow(currentLab.b - color.lab.b, 2)
+                );
+
+                if (distance < minDistance) {
+                    minDistance = distance;
+                    closestColor = color.name;
+                }
+            });
+
+            // Actualizar Interfaz
+            colorPreview.style.backgroundColor = `rgb(${r}, ${g}, ${b})`;
+            colorNameText.innerText = closestColor;
+            colorRgbText.innerText = `RGB: ${r}, ${g}, ${b}`;
+
+            // Emitir voz si cambia de tono
+            if (closestColor !== lastSpokenColor) {
+                lastSpokenColor = closestColor;
+                speak(closestColor);
+            }
+        }
+    </script>
+</body>
+</html>
